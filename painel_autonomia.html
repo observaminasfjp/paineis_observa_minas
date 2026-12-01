@@ -363,9 +363,14 @@ svg{display:block; max-width:100%}
     <div id="nota"></div>
     <div class="tiles" id="tiles"></div>
 
-    <div class="card">
-      <h2 id="serie-t">Série temporal</h2>
-      <p class="cap" id="serie-c"></p>
+    <div class="card" id="card-serie">
+      <div class="topo">
+        <div>
+          <h2 id="serie-t">Série temporal</h2>
+          <p class="cap" id="serie-c"></p>
+        </div>
+        <select id="pir-ano" aria-label="Ano da pirâmide etária" autocomplete="off" style="width:auto;min-width:90px;flex:0 0 auto" hidden></select>
+      </div>
       <div id="serie"></div>
       <div class="legend" id="serie-l"></div>
     </div>
@@ -479,6 +484,14 @@ const fmt = (v,uni) => {
   if (u.includes("índice") || u.includes("indice"))
     return v.toFixed(1).replace(".",",");
   if (u.includes("r$")) return "R$ " + Math.round(v).toLocaleString("pt-BR");
+  // No eixo eleitoral as contagens sao pequenas e inteiras (133 pessoas
+  // eleitas, 150 municipios): "133,00" faria o numero parecer uma media.
+  if (P.inteiros && Number.isInteger(v)) return v.toLocaleString("pt-BR");
+  // Contagem de pessoas, domicilios e familias tambem: a mediana
+  // municipal da populacao indigena aparecia como "6,00" pessoas, e o
+  // eixo da pirâmide como "500,00".
+  if (ehContagem(uni))
+    return v.toLocaleString("pt-BR", {maximumFractionDigits: Number.isInteger(v) ? 0 : 1});
   if (Math.abs(v) >= 1000) return Math.round(v).toLocaleString("pt-BR");
   return v.toFixed(2).replace(".",",");
 };
@@ -487,10 +500,11 @@ const rotNivel = n => n === "Regiao Metropolitana" ? "RM de Belo Horizonte"
 const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 
 const FONTES = [
-  [/censo demogr/i, "Censo 2022"], [/pnad/i, "PNADC"], [/rais/i, "RAIS"],
+  [/censo demogr/i, "Censo 2022"], [/pnad/i, "PNADC"], [/\brais\b/i, "RAIS"],
   [/censo escolar|inep/i, "INEP"], [/mds|cadunico|mi social/i, "MDS"],
   [/capes/i, "CAPES"], [/cnpq/i, "CNPq"], [/fapemig/i, "FAPEMIG"],
   [/cadastro de mei/i, "MEI"], [/datasus/i, "DataSUS"],
+  [/\btse\b/i, "TSE"],
 ];
 const fonteCurta = fon => (FONTES.find(([re]) => re.test(fon||"")) || [,"Outra"])[1];
 
@@ -726,14 +740,17 @@ function montaSexos(){
   // a mediana municipal e os extremos. Sem dizer isso, parecia que o
   // botao estava quebrado ("so' a mediana muda"). E quando nem mapa ha',
   // ele nao muda nada, e some.
-  const juntos = !dimAtiva() && !!id && temTotalEmRec1(id);
+  const pir = dimAtiva() && ehPiramide(id);
+  const juntos = (!dimAtiva() && !!id && temTotalEmRec1(id)) || pir;
   const idM = medidaDoMapa();
   const temTerr = !!(idM && ((municIdx[idM]||[]).length || (rgintIdx[idM]||[]).length));
   const mudaRec2 = valoresRec2("Mulher").length > 1;
   if (juntos && !temTerr && !mudaRec2) $("f-sexo").hidden = true;
   const dica = $("sexo-dica");
   dica.hidden = !(juntos && temTerr);
-  dica.textContent = "Vale para o mapa, a mediana municipal e os extremos. O gráfico de série mostra total, mulheres e homens juntos.";
+  dica.textContent = pir
+    ? "Vale para o mapa, a mediana municipal e os extremos. A pirâmide mostra mulheres e homens juntos."
+    : "Vale para o mapa, a mediana municipal e os extremos. O gráfico de série mostra total, mulheres e homens juntos.";
 }
 
 function montaRec2(){
@@ -900,6 +917,10 @@ const ESCADA_INSTRUCAO = [
   "medio incompleto", "medio completo", "superior incompleto",
   "superior completo", "pos-gradua", "mestrado", "doutorado",
 ];
+const ESCADA_RENDIMENTO = [
+  "sem rendimento", "ate 1/4", "mais de 1/4 a 1/2", "mais de 1/2 a 1",
+  "mais de 1 a 2", "mais de 2 a 3", "mais de 3 a 5", "mais de 5",
+];
 const semAcento = s => String(s).normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
 
 function ordemCategoria(nome){
@@ -913,6 +934,20 @@ function ordemCategoria(nome){
   if (d.includes("idade") || d.includes("etaria")){
     // "14 a 17 anos" -> 14 | "25 anos ou mais" -> 25 | "Menos de 1 ano" -> 0
     if (t.startsWith("menos")) return -1;
+    const m = t.match(/\d+/);
+    return m ? Number(m[0]) : 999;
+  }
+  // Classes de rendimento em salarios minimos: da menor para a maior, e
+  // nao em ordem alfabetica, que punha "mais de 1 a 2" antes de "mais de
+  // 1/2 a 1". Categoria que nao e' classe de salario minimo cai no 99 e
+  // segue alfabetica, como antes.
+  if (d.includes("rendimento")){
+    const i = ESCADA_RENDIMENTO.findIndex(k => t.startsWith(k));
+    return i < 0 ? 99 : i;
+  }
+  // Numero de filhos: "Nenhum filho" vem antes de "1 filho".
+  if (d.includes("filhos")){
+    if (t.startsWith("nenhum")) return -1;
     const m = t.match(/\d+/);
     return m ? Number(m[0]) : 999;
   }
@@ -1246,23 +1281,47 @@ function idsDoRotulo(){
 // Em taxa, razao e media isso nao acontece, e ali a regua comum entre
 // territorios e' justamente o que permite comparar Minas com o Brasil
 // sem recalcular o eixo.
-const EH_CONTAGEM = /pessoas|matr[ií]cul|v[ií]nculo|fam[ií]lia|domic[ií]lio|movimenta|bolsa|t[ií]tulo|docente|ingressante|conclu|estabelecimento/i;
-const ehContagem = uni => EH_CONTAGEM.test(uni || "");
+const EH_CONTAGEM = /pessoas|matr[ií]cul|v[ií]nculo|fam[ií]lia|domic[ií]lio|movimenta|bolsa|t[ií]tulo|docente|ingressante|conclu|estabelecimento|candidatura/i;
+// "pessoas por domicílio" e' media, e nao contagem, embora tenha as
+// duas palavras: unidade com " por " fica de fora.
+const ehContagem = uni => EH_CONTAGEM.test(uni || "") && !/ por /i.test(uni || "");
 
 const domCache = new Map();
-function dominioMedida(){
-  const ids = idsDoRotulo();
-  if (!ids.length) return null;
-  const m0 = P.medidas[ids[0]];
+// `semTotal`: deixa de fora a linha "Total" do recorte. O mapa de calor
+// desenha so as categorias, e com o Total na escala a cor de todas elas
+// caia na primeira faixa. Na piramide da PNAD Continua o Total vale 100%
+// (e a populacao inteira, na contagem), contra 2% a 8% de cada grupo de
+// idade, e o grafico parecia vazio (revisao da Tess, 30/11/2026).
+//
+// A escala segue a ABERTURA que esta' na tela, e nao o indicador inteiro.
+// Antes ela juntava todas as aberturas, e a categoria mais extrema de
+// qualquer uma delas esticava o eixo das outras: a desocupacao sem
+// abertura, entre 4% e 7%, era desenhada numa regua de 0 a 60%, porque o
+// grupo de 14 a 17 anos chega perto disso (varredura visual de
+// 01/12/2026). Trocar sexo e territorio continua sem mexer no eixo, que
+// e' o que permite comparar uma tela com a outra.
+function dominioMedida(semTotal){
+  const id = medidaAtual();
+  if (!id) return null;
+  const m0 = P.medidas[id];
   const porTerritorio = ehContagem(m0 && m0.uni);
-  const ch = ids.join(",") + "|" + S.rec2 + (porTerritorio ? "|" + S.nivel : "");
+  const ch = id + "|" + S.dim + "|" + S.rec2 + (porTerritorio ? "|" + S.nivel : "")
+           + (semTotal ? "|semTotal" : "");
   if (domCache.has(ch)) return domCache.get(ch);
   const i2 = P.rec2.indexOf(S.rec2);
+  const aberta = dimAtiva(), raca = dimEhRaca();
+  const i1r = raca ? rec1DaRaca(id) : iTotalR1;
+  const exigeTotalR1 = !aberta && temTotalEmRec1(id);
   let lo = Infinity, hi = -Infinity;
-  for (const id of ids)
     for (const r of (serieIdx[id] || [])){
       if (!(r[6] === i2 || (i2 < 0 && r[6] === iTotalR2))) continue;
       if (porTerritorio && P.niv[r[1]] !== S.nivel) continue;
+      // so' as linhas que a abertura em tela desenha
+      if (raca ? r[5] !== i1r : r[4] !== iTotalRaca) continue;
+      if (exigeTotalR1 && r[5] !== iTotalR1) continue;
+      // Com a abertura por cor ou raca o "Total" que sai do desenho e' o
+      // da cor, e nao o do recorte (composicao por cor: o Total vale 100%).
+      if (semTotal && (dimEhRaca() ? r[4] === iTotalRaca : r[5] === iTotalR1)) continue;
       const v = r[7];
       if (v == null || !isFinite(v)) continue;
       if (v < lo) lo = v;
@@ -1281,6 +1340,8 @@ const comZero = d => d ? {lo: Math.min(0, d.lo), hi: Math.max(0, d.hi)} : null;
 // "10.000.000" nao cabe na calha de 60 e saia pela borda do desenho.
 function fmtEixo(v, uni){
   const u = (uni||"").toLowerCase();
+  // "0,00" no pe' de um eixo de pessoas parecia valor medido
+  if (v === 0 && !u.includes("%")) return "0";
   if (!u.includes("%") && !u.includes("raz") && !u.includes("r$") && Math.abs(v) >= 1e4){
     const k = Math.abs(v) >= 1e6 ? [1e6, "mi"] : [1e3, "mil"];
     const q = v / k[0];
@@ -1319,6 +1380,9 @@ function eixoY(dom, vals, uni, L, R, T, H, B, W){
 // uma palavra a interrupcao parece defeito de desenho. O motivo esta' na
 // nota do indicador; aqui so' se diz quais anos faltam.
 function semDado(anos){
+  // Serie eleitoral: o intervalo entre os anos e' o calendario do pleito,
+  // e nao ano que a fonte deixou de publicar.
+  if (P.esparsa) return "";
   if (anos.length < 2) return "";
   const falta = [];
   for (let a = anos[0]; a <= anos[anos.length-1]; a++)
@@ -1335,7 +1399,11 @@ function desenhaSerie(){
   const m = id ? P.medidas[id] : null;
   const box = $("serie"), leg = $("serie-l");
   leg.innerHTML = "";
+  $("pir-ano").hidden = true;
+  $("card-serie").hidden = false;
   $("serie-t").textContent = m ? m.rot : "Série";
+  if (m && dimAtiva() && ehPiramide(id) && piramideSerie(box, leg, id, m)) return;
+  if (m && dimEhRaca() && ehDistribRaca(id) && barrasEmpilhadas(box, leg, id, m)) return;
   if (!m){
     // Nem toda combinacao existe: instrucao pode ter sido publicada pelo
     // Censo e nao pela PNADC. Dizer isso e' melhor que devolver tela vazia.
@@ -1366,6 +1434,25 @@ function desenhaSerie(){
   const cats = categorias(rows);
   if (!cats.length){
     $("serie-c").textContent = "";
+    // Matricula no ensino superior por cor ou raca: o INEP abre por
+    // municipio e nao para o estado. Dizer "os dados vem so' no total"
+    // contradizia o mapa logo abaixo, que mostra Branca e Negras.
+    const racaSoNoMapa = dimEhRaca() && racasDoMapa("Total").concat(racasDoMapa(S.sexo))
+      .some(r => r !== "Total");
+    // Abertura que existe so' para mulheres e homens separados (TSE: cor
+    // ou raca das candidaturas): com "Total" o aviso dizia que a fonte nao
+    // abria, e bastava trocar o botao de sexo.
+    const ROT_SX = {Mulher:"Mulheres", Homem:"Homens", Total:"Total"};
+    const outros = ["Mulher","Homem","Total"].filter(sx => sx !== S.sexo
+      && categorias(serieBase().filter(r => P.niv[r[1]] === S.nivel && P.sexos[r[3]] === sx)).length);
+    if (dimAtiva() && outros.length){
+      box.innerHTML = `<p class="empty">A abertura por <b>${esc(S.dim.toLowerCase())}</b> existe só para ${outros.map(sx => "<b>" + ({Mulher:"mulheres", Homem:"homens", Total:"o total"})[sx] + "</b>").join(" e ")}. Escolha ${outros.map(sx => ROT_SX[sx]).join(" ou ")} no recorte por sexo, ao lado.</p>`;
+      return;
+    }
+    if (racaSoNoMapa){
+      box.innerHTML = `<p class="empty">Para ${esc(rotNivel(S.nivel))} e o Brasil, a fonte <b>${esc(S.fonte||"")}</b> não publica este indicador por cor ou raça. A abertura por cor ou raça existe por município: veja o mapa e os extremos, abaixo.</p>`;
+      return;
+    }
     box.innerHTML = dimAtiva()
       ? `<p class="empty">A fonte <b>${esc(S.fonte||"")}</b> não abre este indicador por <b>${esc(S.dim)}</b>: os dados vêm só no total. Troque a fonte ou a abertura.</p>`
       : `<p class="empty">A fonte <b>${esc(S.fonte||"")}</b> não tem valor para <b>${esc(rotNivel(S.nivel))}</b> nesta medida. Troque o território ou a fonte.</p>`;
@@ -1387,6 +1474,10 @@ function desenhaSerie(){
 
   // Um unico ano nao e' serie: linha de um ponto nao mostra nada. Vira
   // coluna, que e' o que compara categoria com categoria.
+  // Um ano e uma categoria e' um numero, e nao um grafico: a coluna
+  // solitaria nao compara nada. O numero ja' esta' nos quadros de cima e
+  // a comparacao com o Brasil, no card logo abaixo.
+  if (anos.length === 1 && cats.length === 1){ $("card-serie").hidden = true; return; }
   if (anos.length === 1) return colunas(box, leg, cats, m, anos[0]);
   return linhas(box, leg, cats, m, anos);
 }
@@ -1423,7 +1514,7 @@ function mapaDeCalor(box, leg, cats, m, anos){
   const larg = (W - L - R) / anos.length;
 
   const vals = cats.flatMap(c => c.rows.map(r => r[7])).filter(v => v != null);
-  const dom = dominioMedida();
+  const dom = dominioMedida(true);
   const lo = Math.min(dom ? dom.lo : Infinity, ...vals);
   const hi = Math.max(dom ? dom.hi : -Infinity, ...vals);
   const RAMPA = ["var(--ramp1)","var(--ramp2)","var(--ramp3)","var(--ramp4)","var(--ramp5)"];
@@ -1455,8 +1546,11 @@ function mapaDeCalor(box, leg, cats, m, anos){
       const nivel = faixa(v);
       s += `<rect x="${x0.toFixed(1)}" y="${yy}" width="${(larg-1).toFixed(1)}" height="${alt}" fill="${RAMPA[nivel]}"><title>${esc(c.nome)} | ${anos[i]} | ${fmt(v,m.uni)}${fraco.has(anos[i]) ? " | estimativa pouco precisa (coeficiente de variação acima de 25%)" : ""}</title></rect>`;
       // texto claro no fundo escuro, escuro no fundo claro
-      if (larg > 46)
-        s += `<text x="${(x0+larg/2).toFixed(1)}" y="${yy+alt-8}" text-anchor="middle" font-size="11.5" fill="${nivel >= 3 ? "#fff" : "var(--ink)"}" pointer-events="none">${fmt(v,m.uni)}${fraco.has(anos[i]) ? "*" : ""}</text>`;
+      // O numero so' entra quando cabe na celula: "12.249.400" em celula
+      // de 47px invadia as vizinhas. Contagem vai abreviada ("12,2 mi").
+      const rotV = (ehContagem(m.uni) ? fmtCurto(v, m.uni) : fmt(v,m.uni)) + (fraco.has(anos[i]) ? "*" : "");
+      if (rotV.length * 6.4 + 6 < larg)
+        s += `<text x="${(x0+larg/2).toFixed(1)}" y="${yy+alt-8}" text-anchor="middle" font-size="11.5" fill="${nivel >= 3 ? "#fff" : "var(--ink)"}" pointer-events="none">${rotV}</text>`;
       else if (fraco.has(anos[i]))
         s += `<text x="${(x0+larg/2).toFixed(1)}" y="${yy+alt-8}" text-anchor="middle" font-size="12.5" fill="${nivel >= 3 ? "#fff" : "var(--ink)"}" pointer-events="none">*</text>`;
     }
@@ -1505,7 +1599,9 @@ function linhas(box, leg, cats, m, anos){
   const combo = comboDaMedida(medidaAtual());
   const W = 760, H = 150, L = 60, R = 14, T = 10, B = 26;
   const vals = cats.flatMap(c => c.rows.map(r => r[7]));
-  const {y, grade} = eixoY(dominioMedida(), vals, m.uni, L, R, T, H, B, W);
+  // Com abertura, o "Total" do recorte nao e' uma das linhas e nao entra
+  // na escala: em contagem ele e' a soma de todas e achatava o desenho.
+  const {y, grade} = eixoY(dominioMedida(dimAtiva()), vals, m.uni, L, R, T, H, B, W);
   // Com o grafico de volume embaixo, os anos ganham uma folga nas pontas:
   // as colunas do primeiro e do ultimo ano precisam caber inteiras, e os
   // dois graficos usam a mesma posicao para cada ano.
@@ -1554,10 +1650,12 @@ function linhas(box, leg, cats, m, anos){
   cats.forEach((c,i) => {
     const pts = c.rows.map(r => [r[2], r[7], r[8]]).sort((a,b)=>a[0]-b[0]);
     const cor = corDe(i, c.nome, cats.length);
-    // quebra a linha onde falta ano: MG nao tem 2020 a 2022 na PNADC
+    // quebra a linha onde falta ano: MG nao tem 2020 a 2022 na PNADC.
+    // Na serie eleitoral (P.esparsa) os pontos sao pleitos sucessivos,
+    // de quatro em quatro anos, e a linha liga todos.
     let d = "", ant = null;
     for (const p of pts){
-      d += (ant !== null && p[0] === ant + 1 ? "L" : "M")
+      d += (ant !== null && (P.esparsa || p[0] === ant + 1) ? "L" : "M")
         + x(p[0]).toFixed(1) + " " + y(p[1]).toFixed(1) + " ";
       ant = p[0];
     }
@@ -1642,8 +1740,10 @@ function colunas(box, leg, cats, m, ano){
   if (!itens.length){ box.innerHTML = '<p class="empty">Sem valor.</p>'; return; }
   if (itens.length > MUITAS_CATEGORIAS) return barras(box, leg, itens, m, ano);
 
-  const W = 760, H = 184, L = 60, R = 14, T = 12, B = 54;
-  const {y, grade} = eixoY(comZero(dominioMedida()),
+  // T = 24: com T = 12 o numero em cima da coluna perto do teto da
+  // escala (alfabetizacao de 99%) saia pela borda de cima e era cortado.
+  const W = 760, H = 196, L = 60, R = 14, T = 24, B = 54;
+  const {y, grade} = eixoY(comZero(dominioMedida(dimAtiva())),
     itens.map(d => d.valor).concat([0]), m.uni, L, R, T, H, B, W);
   // Com poucas categorias, dividir a largura toda entre elas produz uma
   // barra gigante que ocupa a tela sem dizer nada a mais. A faixa tem
@@ -1696,6 +1796,310 @@ function quebra(txt, max, linhas){
 }
 // Quantas linhas o rotulo pede, sem cortar.
 const linhasDe = (txt, max) => quebra(txt, max, 99).length;
+
+// ---------- piramide etaria ----------
+//
+// A populacao por sexo e grupo de idade saia como barra deitada do total,
+// uma faixa por linha, e no comparativo como haltere numa regua de 0 a
+// 100%. Nenhum dos dois e' a pirâmide que quem le' demografia espera, e o
+// texto de leitura do indicador fala em "barra das mulheres" que nao
+// existia na tela (pedido do Mariel, 01/12/2026).
+//
+// Aqui o desenho e' o padrao: homens a' esquerda, mulheres a' direita,
+// idade crescendo de baixo para cima, as duas metades na mesma escala.
+// O ano escolhido vai em barra e o ano mais antigo da serie em contorno,
+// que e' como a pirâmide mostra mudanca sem virar duas figuras.
+//
+// Vale so' para POPULACAO por grupo quinquenal: a contagem ("População
+// ...") e a composicao em que mulheres e homens somam 100%. Taxa por idade
+// (percentual de quilombolas em cada faixa, uniao conjugal por idade)
+// nao e' pirâmide e continua no desenho de antes.
+const EH_FAIXA = /^(\d+ a \d+ anos|\d+ anos ou mais|menos de 1 ano)$/i;
+const piramideCache = new Map();
+function ehPiramide(id){
+  if (!id) return false;
+  if (piramideCache.has(id)) return piramideCache.get(id);
+  const m = P.medidas[id] || {};
+  const rows = (serieIdx[id] || []).filter(r =>
+    r[4] === iTotalRaca && r[5] !== iTotalR1 && EH_FAIXA.test(P.rec1[r[5]] || ""));
+  const faixas = new Set(rows.map(r => r[5]));
+  const sexos = new Set(rows.map(r => P.sexos[r[3]]));
+  let ok = faixas.size >= 10 && sexos.has("Mulher") && sexos.has("Homem")
+        && /idade/i.test(m.r1n || "");
+  if (ok){
+    const u = (m.uni || "").toLowerCase();
+    if (u === "pessoas") ok = /^popula/i.test(m.rot || "");
+    else if (u === "%"){
+      const r0 = rows.find(r => P.sexos[r[3]] !== "Total");
+      const soma = rows.filter(r => r[1] === r0[1] && r[2] === r0[2] && r[6] === r0[6]
+                                  && P.sexos[r[3]] !== "Total")
+                       .reduce((a, r) => a + (r[7] || 0), 0);
+      ok = Math.abs(soma - 100) < 1.5;
+    } else ok = false;
+  }
+  piramideCache.set(id, ok);
+  return ok;
+}
+
+// ano -> faixa -> {Homem:{v,imp}, Mulher:{v,imp}}, de um territorio.
+// `emPercentual` refaz a contagem como parcela da populacao do proprio
+// territorio: Minas e Brasil so' cabem na mesma escala assim.
+function dadosPiramide(id, nivel, emPercentual){
+  const i2 = P.rec2.indexOf(S.rec2);
+  const porAno = new Map();
+  for (const r of (serieIdx[id] || [])){
+    if (P.niv[r[1]] !== nivel || r[4] !== iTotalRaca || r[5] === iTotalR1) continue;
+    if (!(r[6] === i2 || (i2 < 0 && r[6] === iTotalR2))) continue;
+    const sx = P.sexos[r[3]];
+    if (sx !== "Mulher" && sx !== "Homem") continue;
+    const f = P.rec1[r[5]];
+    if (!EH_FAIXA.test(f) || r[7] == null) continue;
+    if (!porAno.has(r[2])) porAno.set(r[2], new Map());
+    const mp = porAno.get(r[2]);
+    if (!mp.has(f)) mp.set(f, {});
+    mp.get(f)[sx] = {v: r[7], imp: !!r[8]};
+  }
+  if (emPercentual) for (const mp of porAno.values()){
+    let t = 0;
+    for (const o of mp.values()) t += (o.Mulher ? o.Mulher.v : 0) + (o.Homem ? o.Homem.v : 0);
+    if (t > 0) for (const o of mp.values())
+      for (const k of Object.keys(o)) o[k] = {v: o[k].v / t * 100, imp: o[k].imp};
+  }
+  return porAno;
+}
+
+const idadeDe = f => /^menos/i.test(f) ? -1 : Number((String(f).match(/\d+/) || [999])[0]);
+
+// Numero curto na ponta da barra: "1.187.459" nao cabe ao lado de 21
+// barras, "1,19 mi" cabe.
+function fmtCurto(v, uni){
+  if (/%/.test(uni || "")) return fmt(v, uni);
+  const a = Math.abs(v);
+  if (a >= 1e6) return (v/1e6).toLocaleString("pt-BR", {maximumFractionDigits: a >= 1e7 ? 1 : 2}) + " mi";
+  if (a >= 1e4) return Math.round(v/1e3).toLocaleString("pt-BR") + " mil";
+  return Math.round(v).toLocaleString("pt-BR");
+}
+
+// `barra` e `contorno`: Map faixa -> {Homem, Mulher}. `contorno` pode ser
+// null. Devolve o SVG.
+function svgPiramide(barra, contorno, uni, rotBarra, rotContorno, corContorno, maxFixo){
+  const faixas = [...new Set([...barra.keys(), ...(contorno ? contorno.keys() : [])])]
+    .sort((a, b) => idadeDe(b) - idadeDe(a));          // mais velhos no alto
+  const W = 760, G = 104, C = W / 2, T = 30, B = 28, EXT = 62;
+  const rh = faixas.length > 18 ? 16 : 19, gap = 3;
+  const H = T + faixas.length * (rh + gap) + B;
+  const lado = C - G/2 - EXT;
+  // `maxFixo`: o maior valor de todos os anos, para a escala nao mudar
+  // quando se troca o ano no seletor.
+  let max = maxFixo || 0;
+  for (const mp of [barra, contorno]) if (mp)
+    for (const o of mp.values()) for (const k in o) max = Math.max(max, o[k].v);
+  const e = escalaBonita(0, max || 1, 5);
+  const len = v => (v / e.max) * lado;
+  const xEsq = C - G/2, xDir = C + G/2;
+  let s = `<svg viewBox="0 0 ${W} ${H}" style="max-height:${H}px" role="img" aria-label="Pirâmide etária: homens à esquerda, mulheres à direita">`;
+  for (let v = 0; v <= e.max + e.passo*1e-6; v += e.passo){
+    for (const xx of v === 0 ? [xEsq, xDir] : [xEsq - len(v), xDir + len(v)]){
+      s += `<line x1="${xx.toFixed(1)}" y1="${T-4}" x2="${xx.toFixed(1)}" y2="${H-B+2}" stroke="var(--line)" stroke-width="1"/>`;
+      s += `<text x="${xx.toFixed(1)}" y="${H-B+17}" text-anchor="middle" font-size="11.5" fill="var(--muted)">${v === 0 ? "0" : fmtCurto(v, uni)}</text>`;
+    }
+  }
+  s += `<text x="${(xEsq - 4).toFixed(1)}" y="${T-12}" text-anchor="end" font-size="12.5" font-weight="600" fill="${COR.Homem}">Homens</text>`;
+  s += `<text x="${(xDir + 4).toFixed(1)}" y="${T-12}" font-size="12.5" font-weight="600" fill="${COR.Mulher}">Mulheres</text>`;
+  const yDe = k => T + k * (rh + gap);
+  faixas.forEach((f, k) => {
+    const y = yDe(k), o = barra.get(f) || {}, oc = contorno ? (contorno.get(f) || {}) : {};
+    s += `<text x="${C}" y="${(y + rh/2 + 4).toFixed(1)}" text-anchor="middle" font-size="11.5" fill="var(--ink)">${esc(f)}</text>`;
+    for (const sx of ["Homem", "Mulher"]){
+      const d = o[sx];
+      const esq = sx === "Homem";
+      const ext = Math.max(d ? len(d.v) : 0, oc[sx] ? len(oc[sx].v) : 0);
+      if (d){
+        const w = Math.max(0.5, len(d.v));
+        const x0 = esq ? xEsq - w : xDir;
+        const dica = `${esc(f)} | ${esq ? "Homens" : "Mulheres"} | ${esc(rotBarra)} | ${fmt(d.v, uni)}`
+          + (oc[sx] ? ` | ${esc(rotContorno)}: ${fmt(oc[sx].v, uni)}` : "")
+          + (d.imp ? " | estimativa pouco precisa (coeficiente de variação acima de 25%)" : "");
+        s += `<rect class="bar" x="${x0.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="${rh}" rx="1.5" fill="${COR[sx]}"><title>${dica}</title></rect>`;
+        const xt = esq ? xEsq - ext - 5 : xDir + ext + 5;
+        s += `<text x="${xt.toFixed(1)}" y="${(y + rh/2 + 4).toFixed(1)}" text-anchor="${esq ? "end" : "start"}" font-size="11" fill="var(--ink-2)">${fmtCurto(d.v, uni)}${d.imp ? "*" : ""}</text>`;
+      }
+    }
+  });
+  // Contorno em degraus, de cima para baixo, uma metade de cada vez.
+  if (contorno) for (const sx of ["Homem", "Mulher"]){
+    const esq = sx === "Homem";
+    let dd = "", aberto = false;
+    faixas.forEach((f, k) => {
+      const o = contorno.get(f);
+      if (!o || !o[sx]){ aberto = false; return; }
+      const xx = esq ? xEsq - len(o[sx].v) : xDir + len(o[sx].v);
+      const y0 = yDe(k) - gap/2, y1 = yDe(k) + rh + gap/2;
+      dd += (aberto ? `L${xx.toFixed(1)} ${y0.toFixed(1)} ` : `M${xx.toFixed(1)} ${y0.toFixed(1)} `)
+          + `L${xx.toFixed(1)} ${y1.toFixed(1)} `;
+      aberto = true;
+    });
+    if (dd) s += `<path d="${dd.trim()}" fill="none" stroke="${corContorno}" stroke-width="1.8" stroke-linejoin="round" pointer-events="none"/>`;
+  }
+  return s + "</svg>";
+}
+
+// ---------- distribuicao por cor ou raca: barra empilhada ----------
+//
+// Nivel de instrucao e' uma DISTRIBUICAO: dentro de cada cor ou raca as
+// categorias somam 100%. Aberto por cor, o painel desenhava a linha
+// "Total" do recorte, e saiam cinco colunas iguais de 100% (varredura de
+// 01/12/2026). O desenho que responde "como cada grupo se reparte" e' uma
+// barra por cor ou raca, empilhada ate' 100%, com as categorias na ordem
+// natural delas (sem instrucao a' esquerda, superior a' direita).
+const distribCache = new Map();
+function ehDistribRaca(id){
+  if (!id) return false;
+  if (distribCache.has(id)) return distribCache.get(id);
+  const soma = new Map();
+  for (const r of (serieIdx[id] || [])){
+    if (r[4] === iTotalRaca || r[5] === iTotalR1 || r[7] == null) continue;
+    const k = r[1] + "|" + r[2] + "|" + r[3] + "|" + r[4] + "|" + r[6];
+    const o = soma.get(k) || {s: 0, n: 0};
+    o.s += r[7]; o.n += 1; soma.set(k, o);
+  }
+  const gs = [...soma.values()];
+  const ok = /%|percentual/i.test((P.medidas[id] || {}).uni || "") && gs.length > 0
+    && gs.filter(o => o.n >= 2 && Math.abs(o.s - 100) < 1.5).length >= gs.length * .8;
+  distribCache.set(id, ok);
+  return ok;
+}
+
+// Ordem natural de uma categoria, qualquer que seja a abertura em tela.
+function ordemNatural(nome){
+  const t = semAcento(nome);
+  let i = ESCADA_INSTRUCAO.findIndex(k => t.includes(k));
+  if (i >= 0) return i;
+  i = ESCADA_RENDIMENTO.findIndex(k => t.startsWith(k));
+  if (i >= 0) return 20 + i;
+  if (t.startsWith("menos") || t.startsWith("nenhum")) return 39;
+  const n = t.match(/\d+/);
+  return n ? 40 + Number(n[0]) : 9999;
+}
+
+function barrasEmpilhadas(box, leg, id, m){
+  const iS = P.sexos.indexOf(S.sexo);
+  const i2 = P.rec2.indexOf(S.rec2);
+  const rows = (serieIdx[id] || []).filter(r => P.niv[r[1]] === S.nivel && r[3] === iS
+    && r[5] !== iTotalR1 && r[7] != null
+    && (r[6] === i2 || (i2 < 0 && r[6] === iTotalR2)));
+  if (!rows.length) return false;
+  const ano = Math.max(...rows.map(r => r[2]));
+  const doAno = rows.filter(r => r[2] === ano);
+  const niveis = [...new Set(doAno.map(r => P.rec1[r[5]]))]
+    .sort((a, b) => ordemNatural(a) - ordemNatural(b) || a.localeCompare(b, "pt"));
+  // "Total" primeiro, como referencia; "Negras" fica de fora, como no
+  // resto do painel, para nao repetir pretas e pardas.
+  const grupos = [...new Set(doAno.map(r => P.raca[r[4]]))]
+    .filter(g => g !== "Negras" && !/^(ignorad|n[aã]o declarad|sem declara)/i.test(g))
+    .sort((a, b) => (a === "Total" ? -1 : b === "Total" ? 1 : a.localeCompare(b, "pt")));
+  const val = new Map(doAno.map(r => [P.raca[r[4]] + "|" + P.rec1[r[5]], r]));
+  const capEmp = rotNivel(S.nivel) + " | " + (m.uni || "") + " | "
+    + ({Total:"total", Mulher:"mulheres", Homem:"homens"})[S.sexo] + " | " + ano;
+  // Acima de cinco categorias a barra empilhada repete cor (dez tipos de
+  // familia para oito cores) e deixa de ser lida. Ai' vira mapa de calor:
+  // uma linha por categoria, uma coluna por cor ou raca, cada coluna
+  // somando 100%.
+  if (niveis.length > 5){
+    const cats = niveis.map(nv => ({nome: nv, rows: grupos.map(g => {
+      const r = val.get(g + "|" + nv);
+      return r ? [id, r[1], g, r[3], r[4], r[5], r[6], r[7], r[8]] : null;
+    }).filter(Boolean)}));
+    mapaDeCalor(box, leg, cats, m, grupos);
+    $("serie-c").textContent = capEmp + " | cada coluna soma 100%";
+    return true;
+  }
+  const RAMPA = ["var(--ramp1)","var(--ramp2)","var(--ramp3)","var(--ramp4)","var(--ramp5)"];
+  const cor = k => niveis.length <= RAMPA.length
+    ? RAMPA[Math.round(k * (RAMPA.length - 1) / Math.max(1, niveis.length - 1))]
+    : CATS[k % CATS.length];
+  const escuro = k => niveis.length <= RAMPA.length
+    && Math.round(k * (RAMPA.length - 1) / Math.max(1, niveis.length - 1)) >= 3;
+  const W = 760, L = 96, R = 16, T = 6, h = 26, gap = 10;
+  const H = T + grupos.length * (h + gap) + 4;
+  const larg = W - L - R;
+  let s = `<svg viewBox="0 0 ${W} ${H}" style="max-height:${H}px" role="img" aria-label="Distribuição por ${esc((m.r1n || "categoria").toLowerCase())}, uma barra por cor ou raça">`;
+  grupos.forEach((g, j) => {
+    const y = T + j * (h + gap);
+    s += `<text x="${L - 10}" y="${y + h/2 + 4}" text-anchor="end" font-size="12" font-weight="${g === "Total" ? 600 : 400}" fill="var(--ink)">${esc(g)}</text>`;
+    let x = L;
+    niveis.forEach((nv, k) => {
+      const r = val.get(g + "|" + nv);
+      if (!r) return;
+      const w = r[7] / 100 * larg;
+      s += `<rect x="${x.toFixed(1)}" y="${y}" width="${Math.max(0, w).toFixed(1)}" height="${h}" fill="${cor(k)}" stroke="var(--surface)" stroke-width="1"><title>${esc(g)} | ${esc(nv)} | ${ano} | ${fmt(r[7], m.uni)}${r[8] ? " | estimativa pouco precisa (coeficiente de variação acima de 25%)" : ""}</title></rect>`;
+      const rot = fmt(r[7], m.uni) + (r[8] ? "*" : "");
+      if (rot.length * 6.4 + 8 < w)
+        s += `<text x="${(x + w/2).toFixed(1)}" y="${y + h/2 + 4}" text-anchor="middle" font-size="11.5" fill="${escuro(k) ? "#fff" : "var(--ink)"}" pointer-events="none">${rot}</text>`;
+      x += w;
+    });
+  });
+  box.innerHTML = s + "</svg>";
+  $("serie-c").textContent = capEmp + " | cada barra soma 100%";
+  leg.innerHTML = niveis.map((nv, k) =>
+    `<span><i style="background:${cor(k)}"></i>${esc(nv)}</span>`).join("")
+    + `<span style="color:var(--muted)">${esc(S.fonte || "")}</span>`;
+  return true;
+}
+
+const legPiramide = (rotBarra, rotContorno, corContorno) =>
+  `<span><i style="background:${COR.Homem}"></i>Homens, ${esc(rotBarra)}</span>`
+  + `<span><i style="background:${COR.Mulher}"></i>Mulheres, ${esc(rotBarra)}</span>`
+  + (rotContorno ? `<span><i style="background:none;border:2px solid ${corContorno};border-radius:0;height:8px"></i>Contorno: ${esc(rotContorno)}</span>` : "");
+
+// Grafico principal. Devolve false quando o territorio nao tem as duas
+// metades, e ai' o painel segue no desenho comum.
+function piramideSerie(box, leg, id, m){
+  const porAno = dadosPiramide(id, S.nivel, false);
+  const anos = [...porAno.keys()].sort((a, b) => a - b);
+  if (!anos.length) return false;
+  const ano = anos.includes(S.pirAno) ? S.pirAno : anos[anos.length - 1];
+  const anoC = anos[0] !== ano ? anos[0] : null;
+  const sel = $("pir-ano");
+  if (anos.length > 1){
+    sel.innerHTML = anos.slice().reverse().map(a =>
+      `<option value="${a}"${a === ano ? " selected" : ""}>${a}</option>`).join("");
+    sel.hidden = false;
+    sel.onchange = () => { S.pirAno = Number(sel.value); desenhaSerie(); desenhaComp(); };
+  }
+  const corC = "var(--ink)";
+  $("serie-c").textContent = rotNivel(S.nivel) + " | " + (m.uni || "") + " | " + ano
+    + " | homens à esquerda, mulheres à direita"
+    + (anoC ? " | contorno: " + anoC : "")
+    + (anos.length > 1 ? " | troque o ano no seletor ao lado" : "");
+  let maxT = 0;
+  for (const mp of porAno.values()) for (const o of mp.values())
+    for (const k in o) maxT = Math.max(maxT, o[k].v);
+  box.innerHTML = svgPiramide(porAno.get(ano), anoC ? porAno.get(anoC) : null,
+                              m.uni, String(ano), anoC ? String(anoC) : "", corC, maxT);
+  leg.innerHTML = legPiramide(String(ano), anoC ? String(anoC) : "", corC)
+    + `<span style="color:var(--muted)">${esc(S.fonte || "")}</span>`;
+  return true;
+}
+
+// Comparativo: Minas Gerais em barra e o Brasil em contorno, os dois em
+// percentual da propria populacao. Em contagem, o Brasil e' 10 vezes
+// Minas e o contorno ficaria fora do desenho.
+function piramideComp(box, id, m){
+  const emPct = (m.uni || "") !== "%";
+  const mg = dadosPiramide(id, "Estado", emPct), br = dadosPiramide(id, "Brasil", emPct);
+  if (!mg.size || !br.size) return false;
+  const comuns = [...mg.keys()].filter(a => br.has(a)).sort((a, b) => a - b);
+  if (!comuns.length) return false;
+  const ano = comuns.includes(S.pirAno) ? S.pirAno : comuns[comuns.length - 1];
+  $("comp-c").textContent = "Minas Gerais e Brasil | " + ano
+    + " | % da população de cada território"
+    + (emPct ? ", calculado das contagens" : "")
+    + " | homens à esquerda, mulheres à direita";
+  box.innerHTML = svgPiramide(mg.get(ano), br.get(ano), "%", "Minas Gerais", "Brasil", "var(--brasil)");
+  $("comp-l").innerHTML = legPiramide("Minas Gerais", "Brasil", "var(--brasil)");
+  return true;
+}
 
 // ---------- segundo recorte ----------
 //
@@ -1801,6 +2205,19 @@ function desenhaComp(){
     : "Comparação entre territórios, por sexo";
 
   const semTotalR1 = !temTotalEmRec1(id);
+  // --- piramide etaria: Minas em barra, Brasil em contorno
+  if (dimAtiva() && ehPiramide(id) && piramideComp(box, id, m)) return;
+  // Distribuicao aberta por cor: o haltere compararia a linha "Total"
+  // do recorte, que vale 100% em todos os grupos. A leitura esta' na
+  // barra empilhada do grafico de cima.
+  if (dimEhRaca() && ehDistribRaca(id)){ $("card-comp").hidden = true; return; }
+  // Contagem: so' a comparacao entre mulheres e homens faz sentido (ver
+  // montaComp). Sem ela, o card sai.
+  const contagem = ehContagem(m.uni);
+  const doisSexos = ["Mulher","Homem"].every(sx => base.some(r => P.sexos[r[3]] === sx));
+  if (contagem && !((dimAtiva() || semTotalR1) && S.compModo === "sexo" && doisSexos)){
+    $("card-comp").hidden = true; return;
+  }
   // --- modo 1: dimensao aberta, uma barra por territorio em cada categoria
   if (dimAtiva() || semTotalR1){
     // Duas leituras da mesma abertura: comparar Minas com o Brasil
@@ -1834,7 +2251,9 @@ function desenhaComp(){
       }
       if (Object.keys(porT).length) linhas.push({nome:c.nome, porT});
     }
-    if (!linhas.length){ $("card-comp").hidden = true; return; }
+    // Nenhuma linha com os dois pontos: o haltere vira uma fileira de
+    // pontos soltos, que repete o grafico de cima sem comparar nada.
+    if (!linhas.some(l => Object.keys(l.porT).length === 2)){ $("card-comp").hidden = true; return; }
 
     const temBrasil = linhas.some(l => l.porT["Brasil"]);
     $("comp-c").textContent = (porSexo
@@ -1858,7 +2277,10 @@ function desenhaComp(){
     // pontos e nao a altura de uma barra, mas encosta no zero quando o
     // dado ja' esta' perto dele.
     const todos = linhas.flatMap(l => Object.values(l.porT).map(v => v.valor));
-    const dom = dominioMedida();
+    // As linhas do haltere nunca incluem o "Total" do recorte, e com ele
+    // na escala a composicao etaria ia de 0 a 100% com todos os pontos
+    // amontoados perto de 5%.
+    const dom = dominioMedida(true);
     let lo = dom ? dom.lo : Math.min(...todos), hi = dom ? dom.hi : Math.max(...todos);
     lo = Math.min(lo, ...todos); hi = Math.max(hi, ...todos);
     const esc4 = escalaBonita(lo, hi, 4);
@@ -1938,7 +2360,12 @@ function desenhaComp(){
       if (r) barras.push({nivel:nv, sexo:sx, ano, valor:r[7], imp:!!r[8]});
     }
   }
-  if (!barras.length){ $("card-comp").hidden = true; return; }
+  // Uma barra so' (RAIS: so' Minas e so' o total) nao compara nada, e o
+  // numero ja' esta' nos quadros de cima.
+  if (barras.length < 2){ $("card-comp").hidden = true; return; }
+  // Um territorio so' (indicadores do TSE de 12 a 16, so' de Minas): a
+  // "comparação entre territórios" repetia o ultimo ano do grafico de cima.
+  if (new Set(barras.map(b => b.nivel)).size < 2){ $("card-comp").hidden = true; return; }
   const anos = [...new Set(barras.map(b => b.ano))];
   $("comp-c").textContent = oQueCompara + " | " + (m.uni||"") + " | "
     + (anos.length === 1 ? anos[0] : "ano mais recente de cada território");
@@ -1982,7 +2409,7 @@ function desenhaComp(){
     const ptsNv = quebra(rotNivel(nv), 13).slice(0,2);
     const meio = (y0 + yy - gap)/2 + 4;
     ptsNv.forEach((t,k) => {
-      s += `<text x="6" y="${(meio + (k - (ptsNv.length-1)/2)*12).toFixed(1)}" font-size="13" font-weight="600" fill="var(--ink)">${esc(t)}</text>`;
+      s += `<text x="6" y="${(meio + (k - (ptsNv.length-1)/2)*15).toFixed(1)}" font-size="13" font-weight="600" fill="var(--ink)">${esc(t)}</text>`;
     });
     yy += blocoGap;
   }
@@ -2534,13 +2961,23 @@ function montaComp(){
   if (!dimAtiva() && !(idC && !temTotalEmRec1(idC))){
     el.innerHTML = ""; el.style.display = "none"; return;
   }
+  // Na pirâmide as duas metades ja' sao mulheres e homens: o card so'
+  // compara territorios.
+  if (ehPiramide(idC) || (dimEhRaca() && ehDistribRaca(idC))){
+    S.compModo = "territorio";
+    el.innerHTML = ""; el.style.display = "none"; return;
+  }
   el.style.display = "";
   // Fonte que so' cobre Minas - o caso dos microdados da PNADC - nao tem
   // com o que comparar territorio: o haltere viraria um ponto solto e a
   // coluna de diferenca ficaria vazia. Nesses casos o modo e' desligado
   // e o card abre direto na comparacao entre mulheres e homens.
   const base = serieBase();
-  const temDoisTerritorios = ["Brasil","Estado"]
+  // Contagem nao se compara entre territorios: o Brasil tem dez vezes a
+  // populacao de Minas, e o haltere escrevia "diferença de 76.741.180
+  // pessoas", que nao diz nada sobre nenhum dos dois.
+  const mC = idC ? P.medidas[idC] : null;
+  const temDoisTerritorios = !(mC && ehContagem(mC.uni)) && ["Brasil","Estado"]
     .filter(n => base.some(r => P.niv[r[1]] === n)).length >= 2;
   const temDoisSexos = ["Mulher","Homem"]
     .filter(sx => base.some(r => P.sexos[r[3]] === sx)).length >= 2;
@@ -2556,6 +2993,10 @@ function montaGeo(){
   const id = medidaDoMapa();
   const temRg = !!(id && rgintIdx[id] && Object.keys(P.malha.rgint||{}).length);
   if (!temRg && S.geo === "rg") S.geo = "mun";
+  // Medida que so' existe por regiao (a contagem de municipios sem mulher
+  // eleita, por exemplo) abre direto na RGInt, em vez de abrir no aviso de
+  // que nao ha' abertura municipal com o mapa regional a um clique.
+  if (temRg && !(municIdx[id]||[]).length) S.geo = "rg";
   segs($("geo"), [{id:"mun", rot:"Municípios"},
                   {id:"rg", rot:"RGInt", off:!temRg,
                    dica:"Regiões Geográficas Intermediárias do IBGE: as 13 regiões em que os municípios de Minas Gerais se agrupam"}],
