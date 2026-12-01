@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ObservaMinas, painéis de indicadores</title>
-<meta name="description" content="Painel de Educação, Painel de Mercado de Trabalho e Painel de Demografia: indicadores sobre as mulheres de Minas Gerais.">
+<meta name="description" content="Painel de Educação, Painel de Mercado de Trabalho, Painel de Demografia e Painel de Participação Política: indicadores sobre as mulheres de Minas Gerais.">
 <style>
 :root{
   --marca:#7A5A9C; --marca-escuro:#5B4175; --marca-claro:#EEE8F3;
   --ground:#FAF8FB; --surface:#FFFFFF; --surface-2:#F4F0F7;
   --ink:#241D2B; --ink-2:#4E4459; --muted:#786D83; --line:#E5DEEB;
-  --mulher:#6B4A8E; --homem:#519489;
+  --mulher:#6B4A8E; --homem:#519489; --destaque:#5B4175;
   --shadow:0 1px 2px rgba(36,29,43,.05), 0 6px 20px rgba(36,29,43,.07);
   --serif:Georgia,"Times New Roman",serif;
   --sans:"Segoe UI",system-ui,sans-serif;
@@ -19,14 +19,14 @@
   :root:not([data-theme="light"]){
     --ground:#17131C; --surface:#211B27; --surface-2:#2A2331;
     --ink:#F2EEF5; --ink-2:#CFC6D6; --muted:#9C90A6; --line:#372E40;
-    --marca-claro:#2E2438;
+    --marca-claro:#2E2438; --destaque:#C9B2E2;
     --shadow:0 1px 2px rgba(0,0,0,.45), 0 6px 20px rgba(0,0,0,.35);
   }
 }
 :root[data-theme="dark"]{
   --ground:#17131C; --surface:#211B27; --surface-2:#2A2331;
   --ink:#F2EEF5; --ink-2:#CFC6D6; --muted:#9C90A6; --line:#372E40;
-  --marca-claro:#2E2438;
+  --marca-claro:#2E2438; --destaque:#C9B2E2;
   --shadow:0 1px 2px rgba(0,0,0,.45), 0 6px 20px rgba(0,0,0,.35);
 }
 *{box-sizing:border-box}
@@ -46,29 +46,38 @@ header h1{
 header h1 b{display:block; font-weight:700; letter-spacing:.06em}
 header .rule{width:1px; align-self:stretch; background:rgba(255,255,255,.35)}
 header .sub{color:rgba(255,255,255,.95); font-size:19px; max-width:52ch}
-main{max-width:1000px; margin:0 auto; padding:40px 26px 70px}
-.intro{font-size:18px; color:var(--ink-2); max-width:64ch; margin:0 0 36px}
-.paineis{display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:22px}
-.painel{
+main{max-width:1240px; margin:0 auto; padding:40px 26px 70px}
+.intro{font-size:18px; color:var(--ink-2); max-width:64ch; margin:0 0 30px}
+/* Quatro cartoes lado a lado. Cada cartao inteiro e' o link para o painel. */
+.paineis{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px}
+@media (max-width:1080px){ .paineis{grid-template-columns:repeat(2,minmax(0,1fr))} }
+@media (max-width:560px){ .paineis{grid-template-columns:1fr} }
+a.painel{
   background:var(--surface); border:1px solid var(--line); border-radius:12px;
-  padding:26px 26px 24px; box-shadow:var(--shadow);
-  display:flex; flex-direction:column; gap:12px;
+  padding:20px 20px 18px; box-shadow:var(--shadow);
+  display:flex; flex-direction:column; gap:8px;
+  min-height:284px; color:inherit; text-decoration:none; cursor:pointer;
+  transition:border-color .15s, transform .15s, box-shadow .15s;
 }
-.painel h2{margin:0; font-size:20px; line-height:1.25}
-.painel h2 .h2-desc{display:block; margin-top:6px; font-size:15px; font-weight:400; color:var(--ink-2); line-height:1.4}
+a.painel:hover{border-color:var(--marca); transform:translateY(-2px)}
+a.painel:focus-visible{outline:3px solid var(--marca); outline-offset:3px}
+@media (max-width:1080px){ a.painel{min-height:0} }
+@media (prefers-reduced-motion:reduce){ a.painel{transition:none} a.painel:hover{transform:none} }
+.painel h2{margin:0; font-size:18px; line-height:1.25}
+.painel h2 .h2-desc{display:block; margin-top:5px; font-size:13.5px; font-weight:400; color:var(--ink-2); line-height:1.4}
 .painel .tag{
   font-family:var(--sans); font-size:11px; letter-spacing:.12em;
   text-transform:uppercase; color:var(--muted); font-weight:600;
 }
-.painel p{margin:0; color:var(--ink-2); font-size:15px}
-.painel ul{margin:2px 0 0; padding-left:20px; color:var(--muted); font-size:14px}
-.painel li{margin:3px 0}
-.painel a.botao{
-  margin-top:auto; align-self:flex-start; font-family:var(--sans);
-  background:var(--marca); color:#fff; text-decoration:none;
-  padding:11px 20px; border-radius:8px; font-size:14.5px; font-weight:600;
+.painel .total{
+  margin:auto 0 0; padding-top:10px; border-top:1px solid var(--line);
+  font-family:var(--sans); font-size:13px; color:var(--ink-2);
+  display:flex; align-items:baseline; gap:7px;
 }
-.painel a.botao:hover{background:var(--marca-escuro)}
+.painel .total b{font-size:26px; line-height:1; color:var(--destaque); font-variant-numeric:tabular-nums}
+.painel ul{margin:0; padding:0; list-style:none; font-family:var(--sans); font-size:13px; color:var(--ink-2); line-height:1.35}
+.painel li{margin:3px 0; padding-left:13px; position:relative}
+.painel li::before{content:""; position:absolute; left:0; top:.52em; width:5px; height:5px; border-radius:50%; background:var(--destaque)}
 .nota{
   margin-top:40px; background:var(--surface-2); border-left:3px solid var(--marca);
   border-radius:0 10px 10px 0; padding:20px 24px; font-size:14.5px; color:var(--ink-2);
@@ -98,60 +107,46 @@ footer{
   </p>
 
   <div class="paineis">
-    <section class="painel">
+    <a class="painel" href="painel_qualificacao.html">
       <span class="tag">Eixo 1</span>
       <h2>Painel de Educação<span class="h2-desc">Indicadores de formação e qualificação das mulheres de Minas Gerais</span></h2>
-      <p>Dezessete indicadores sobre escolaridade, trajetória escolar, ensino superior
-         e pós-graduação.</p>
+      <p class="total"><b>17</b> indicadores</p>
       <ul>
-        <li>Analfabetismo e nível de instrução da população adulta</li>
-        <li>Frequência na etapa adequada à idade e abandono escolar</li>
-        <li>Matrículas, ingresso e conclusão no ensino superior</li>
-        <li>Segregação de gênero por área do conhecimento</li>
-        <li>Bolsas de pesquisa e títulos de pós-graduação</li>
+        <li>Escolaridade e analfabetismo</li>
+        <li>Trajetória escolar</li>
+        <li>Ensino superior e pós-graduação</li>
       </ul>
-      <a class="botao" href="painel_qualificacao.html">Abrir o painel</a>
-    </section>
-    <section class="painel">
+    </a>
+    <a class="painel" href="painel_autonomia.html">
       <span class="tag">Eixo 2</span>
       <h2>Painel de Mercado de Trabalho<span class="h2-desc">Indicadores de participação na força de trabalho e de autonomia econômica das mulheres de Minas Gerais</span></h2>
-      <p>Vinte e oito indicadores sobre inserção no mercado, rendimento, informalidade,
-         trabalho de cuidado e proteção social.</p>
+      <p class="total"><b>28</b> indicadores</p>
       <ul>
-        <li>Participação, ocupação e desocupação, de 2012 a 2025</li>
-        <li>Hiato salarial por ocupação, escolaridade e cor ou raça</li>
-        <li>Horas em afazeres domésticos e cuidados</li>
-        <li>Cobertura de creche nos 853 municípios</li>
+        <li>Ocupação e rendimento</li>
+        <li>Informalidade e proteção social</li>
+        <li>Trabalho de cuidado</li>
       </ul>
-      <a class="botao" href="painel_autonomia.html">Abrir o painel</a>
-    </section>
-    <section class="painel">
+    </a>
+    <a class="painel" href="painel_perfil.html">
       <span class="tag">Eixo 3</span>
       <h2>Painel de Demografia<span class="h2-desc">Indicadores do perfil demográfico das mulheres de Minas Gerais</span></h2>
-      <p>Vinte e oito indicadores sobre a composição da população, as uniões, a
-         fecundidade, os arranjos familiares e a migração.</p>
+      <p class="total"><b>28</b> indicadores</p>
       <ul>
-        <li>Pirâmide etária, razão de sexo e envelhecimento, de 2012 a 2025</li>
-        <li>Cor ou raça, população indígena e quilombola</li>
-        <li>União conjugal, fecundidade e maternidade de 15 a 19 anos</li>
-        <li>Arranjos domiciliares, famílias e pessoas idosas que moram sozinhas</li>
-        <li>Migração entre municípios</li>
+        <li>População e envelhecimento</li>
+        <li>Uniões e fecundidade</li>
+        <li>Famílias e migração</li>
       </ul>
-      <a class="botao" href="painel_perfil.html">Abrir o painel</a>
-    </section>
-    <section class="painel">
+    </a>
+    <a class="painel" href="painel_participacao.html">
       <span class="tag">Eixo 4</span>
       <h2>Painel de Participação Política<span class="h2-desc">Indicadores de candidaturas e de representação das mulheres nas eleições de Minas Gerais</span></h2>
-      <p>Dezesseis indicadores sobre candidaturas, pessoas eleitas, representação nos
-         municípios e campanha, das eleições de 2006 a 2026.</p>
+      <p class="total"><b>16</b> indicadores</p>
       <ul>
-        <li>Candidaturas e pessoas eleitas por sexo e por cor ou raça</li>
-        <li>Presença das mulheres por instância de poder, da Câmara Municipal ao Senado</li>
-        <li>Municípios sem mulher eleita e com uma única vereadora</li>
-        <li>Votação, receita de campanha e cota de candidaturas</li>
+        <li>Candidaturas e pessoas eleitas</li>
+        <li>Representação nos municípios</li>
+        <li>Votos e recursos de campanha</li>
       </ul>
-      <a class="botao" href="painel_participacao.html">Abrir o painel</a>
-    </section>
+    </a>
   </div>
 
   <div class="nota">
